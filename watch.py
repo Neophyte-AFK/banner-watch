@@ -1,4 +1,5 @@
-"""Сторож: часто и бесплатно смотрит канал и будит приватного бота шапки, когда число подписчиков изменилось.
+"""Сторож: часто и бесплатно смотрит канал и будит приватного бота шапки, когда изменилось
+число подписчиков или фаза неба (время суток в Москве, sky.py).
 
 Работает в публичном репозитории (минуты Actions бесплатны), только стандартный Python.
 Доступ к YouTube только на чтение. В лог не пишет ни канал, ни числа — логи публичные.
@@ -17,6 +18,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import sky
 
 PRIVATE = os.environ["PRIVATE_REPO"]
 GH_API = f"https://api.github.com/repos/{PRIVATE}"
@@ -111,17 +114,21 @@ def main():
         st = private_state()
         t = now()
         hot = (published is not None and t - published < HOT_VIDEO) or (t - st["updated_at"] < HOT_ACTIVITY)
-        gap = GAP_SAVING if saving else (GAP_HOT if hot else GAP_NORMAL)
-        changed = subs != st.get("subs")
+        sky_changed = sky.phase(sky.now()) != st.get("phase")
+        subs_changed = subs != st.get("subs")
+        changed = subs_changed or sky_changed
+        # смену неба не задерживаем дольше 5 минут; подписчиков — по режиму
+        gap = GAP_SAVING if saving else (GAP_HOT if hot or sky_changed else GAP_NORMAL)
         if os.environ.get("FORCE_WAKE") == "true":
             dispatch()
             print("Ручная проверка: бот шапки разбужен.")
             break
         if changed and t - st["updated_at"] >= gap and not private_busy():
             dispatch()
-            print(f"{t:%H:%M} UTC: число изменилось — бот шапки разбужен.")
+            why = " и ".join(w for w, c in (("число", subs_changed), ("небо", sky_changed)) if c)
+            print(f"{t:%H:%M} UTC: изменилось {why} — бот шапки разбужен.")
         elif changed:
-            print(f"{t:%H:%M} UTC: число изменилось, но шапка обновлялась недавно — подожду.")
+            print(f"{t:%H:%M} UTC: есть изменения, но шапка обновлялась недавно — подожду.")
         else:
             print(f"{t:%H:%M} UTC: без изменений{' (горячий режим)' if hot else ''}.")
         if not hot or now() - started + dt.timedelta(seconds=HOT_EVERY) > HOT_LOOP:
