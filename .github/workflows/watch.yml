@@ -1,0 +1,39 @@
+name: Сторож шапки
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# одна вахта за раз; следующий запуск ждёт в очереди
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверка
+        run: python3 watch.py
+        env:
+          PRIVATE_REPO: Neophyte-AFK/youtube-banner-bot
+          DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          WATCH_CLIENT_ID: ${{ secrets.WATCH_CLIENT_ID }}
+          WATCH_CLIENT_SECRET: ${{ secrets.WATCH_CLIENT_SECRET }}
+          WATCH_REFRESH_TOKEN: ${{ secrets.WATCH_REFRESH_TOKEN }}
+      # GitHub отключает расписание, если в репозитории 60 дней не было коммитов
+      - name: Не дать GitHub уснуть
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 40 * 86400 )) ]; then
+            git config user.name "banner-watch"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -q -m "keepalive"
+            git push -q
+          fi
