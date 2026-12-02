@@ -31,8 +31,8 @@ HOT_EVERY = 180                         # в горячем режиме про�
 HOT_LOOP = dt.timedelta(minutes=50)     # одна вахта; дальше подхватит следующий запуск
 GAP_HOT = dt.timedelta(minutes=5)       # шапку обновлять не чаще
 GAP_NORMAL = dt.timedelta(minutes=10)
-GAP_SAVING = dt.timedelta(minutes=30)   # если бюджет приватных минут на исходе
-MONTH_LIMIT = 1700                      # из 2000 бесплатных минут, с запасом
+MONTH_LIMIT = 1900                      # из 2000 бесплатных минут приватного репозитория, 100 в запасе
+SKY_PER_DAY = 26                        # резерв на смены неба (их 22–26 в сутки)
 
 
 def now():
@@ -97,6 +97,23 @@ def month_runs():
     return gh("GET", f"/actions/runs?created=%3E%3D{start}&per_page=1")["total_count"]
 
 
+def subs_gap(used, hot):
+    """Пауза между обновлениями из-за подписчиков, чтобы бюджета хватило до конца месяца.
+
+    Копилка = остаток минут минус резерв на смены неба до конца месяца. Горячий день (ролик)
+    может потратить до 30% копилки, обычный — до 10%: тихие дни почти не тратят, горячий занимает у них,
+    а копилка никогда не уходит в ноль. None — копилка пуста: число обновится со сменой неба.
+    """
+    t = now()
+    nxt = (t.replace(day=28) + dt.timedelta(days=4)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    days_left = max((nxt - t).total_seconds() / 86400, 0.25)
+    pool = MONTH_LIMIT - used - SKY_PER_DAY * days_left
+    per_day = pool * (0.30 if hot else 0.10)
+    if per_day < 1:
+        return None
+    return max(GAP_HOT if hot else GAP_NORMAL, dt.timedelta(days=1) / per_day)
+
+
 def dispatch():
     gh("POST", "/actions/workflows/banner.yml/dispatches", {"ref": "main"})
 
@@ -104,9 +121,7 @@ def dispatch():
 def main():
     started = now()
     token, token_at = yt_token(), now()
-    saving = month_runs() > MONTH_LIMIT
-    if saving:
-        print("Бюджет минут приватного бота на исходе: обновляю не чаще раза в 30 минут.")
+    used = month_runs()
     while True:
         if now() - token_at > dt.timedelta(minutes=45):
             token, token_at = yt_token(), now()
@@ -116,19 +131,22 @@ def main():
         hot = (published is not None and t - published < HOT_VIDEO) or (t - st["updated_at"] < HOT_ACTIVITY)
         sky_changed = sky.phase(sky.now()) != st.get("phase")
         subs_changed = subs != st.get("subs")
-        changed = subs_changed or sky_changed
-        # смену неба не задерживаем дольше 5 минут; подписчиков — по режиму
-        gap = GAP_SAVING if saving else (GAP_HOT if hot or sky_changed else GAP_NORMAL)
         if os.environ.get("FORCE_WAKE") == "true":
             dispatch()
             print("Ручная проверка: бот шапки разбужен.")
             break
-        if changed and t - st["updated_at"] >= gap and not private_busy():
+        since = t - st["updated_at"]
+        gap = subs_gap(used, hot)
+        # смена неба — всегда (резерв уже заложен), но не чаще раза в 5 минут; подписчики — по бюджету
+        due = (sky_changed and since >= GAP_HOT) or (subs_changed and gap is not None and since >= gap)
+        if due and not private_busy():
             dispatch()
+            used += 1
             why = " и ".join(w for w, c in (("число", subs_changed), ("небо", sky_changed)) if c)
             print(f"{t:%H:%M} UTC: изменилось {why} — бот шапки разбужен.")
-        elif changed:
-            print(f"{t:%H:%M} UTC: есть изменения, но шапка обновлялась недавно — подожду.")
+        elif subs_changed or sky_changed:
+            wait = "бюджет на месяц бережём" if subs_changed and gap is None else "шапка обновлялась недавно"
+            print(f"{t:%H:%M} UTC: есть изменения, но {wait} — подожду.")
         else:
             print(f"{t:%H:%M} UTC: без изменений{' (горячий режим)' if hot else ''}.")
         if not hot or now() - started + dt.timedelta(seconds=HOT_EVERY) > HOT_LOOP:
