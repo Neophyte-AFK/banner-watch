@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      wake:
+        description: "Разбудить бота шапки прямо сейчас (проверка связи)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -23,6 +28,7 @@ jobs:
         run: python3 watch.py
         env:
           PRIVATE_REPO: Neophyte-AFK/youtube-banner-bot
+          FORCE_WAKE: ${{ inputs.wake }}
           DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
           WATCH_CLIENT_ID: ${{ secrets.WATCH_CLIENT_ID }}
           WATCH_CLIENT_SECRET: ${{ secrets.WATCH_CLIENT_SECRET }}

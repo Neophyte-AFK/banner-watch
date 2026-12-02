@@ -113,6 +113,10 @@ def main():
         hot = (published is not None and t - published < HOT_VIDEO) or (t - st["updated_at"] < HOT_ACTIVITY)
         gap = GAP_SAVING if saving else (GAP_HOT if hot else GAP_NORMAL)
         changed = subs != st.get("subs")
+        if os.environ.get("FORCE_WAKE") == "true":
+            dispatch()
+            print("Ручная проверка: бот шапки разбужен.")
+            break
         if changed and t - st["updated_at"] >= gap and not private_busy():
             dispatch()
             print(f"{t:%H:%M} UTC: число изменилось — бот шапки разбужен.")
